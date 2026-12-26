@@ -106,8 +106,9 @@ final class GuardNotifier {
             b.setStyle(new Notification.BigTextStyle().bigText(rec.text));
         }
 
-        if (rec.whenMs > 0L) {
-            b.setWhen(rec.whenMs).setShowWhen(true);
+        long displayWhen = rec.whenMs > 0L ? rec.whenMs : rec.createdAtMs;
+        if (displayWhen > 0L) {
+            b.setWhen(displayWhen).setShowWhen(true);
         }
 
         // Body tap opens the original reminder/app without clearing the sticky guard.
@@ -192,7 +193,12 @@ final class GuardNotifier {
                 .setSummaryText(activeInGroup.size() == 1
                         ? "1 active reminder"
                         : activeInGroup.size() + " active reminders");
+        long latestWhen = 0L;
         for (StickyRecord r : activeInGroup) {
+            long w = r.whenMs > 0L ? r.whenMs : r.createdAtMs;
+            if (w > latestWhen) {
+                latestWhen = w;
+            }
             String line = !r.title.isEmpty() ? r.title : r.text;
             if (!line.isEmpty()) {
                 inbox.addLine(line);
@@ -219,7 +225,7 @@ final class GuardNotifier {
                 delGroupIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        Notification summary = new Notification.Builder(appCtx, channelId)
+        Notification.Builder sb = new Notification.Builder(appCtx, channelId)
                 .setSmallIcon(appIcon)
                 .setColor(Targets.accentColor(sourcePackage))
                 .setSubText(appName)
@@ -239,8 +245,11 @@ final class GuardNotifier {
                 .setAutoCancel(false)
                 .setOnlyAlertOnce(true)
                 .setContentIntent(openAppPi)
-                .setDeleteIntent(delGroupPi)
-                .build();
+                .setDeleteIntent(delGroupPi);
+        if (latestWhen > 0L) {
+            sb.setWhen(latestWhen).setShowWhen(true);
+        }
+        Notification summary = sb.build();
         summary.flags |= Notification.FLAG_NO_CLEAR | Notification.FLAG_ONGOING_EVENT;
         try {
             nm.notify(summaryId, summary);
