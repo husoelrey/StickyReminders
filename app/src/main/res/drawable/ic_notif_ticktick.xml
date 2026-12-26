@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- TickTick style: open circle with bold checkmark -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10c0,-0.83 -0.1,-1.64 -0.29,-2.41l-1.94,1.94C19.92,11.84 20,12.16 20,12.5c0,4.14 -3.36,7.5 -7.5,7.5S5,16.64 5,12.5 8.36,5 12.5,5c1.56,0 3.01,0.48 4.21,1.3l1.79,-1.79C16.72,2.95 14.47,2 12,2z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M9.6,15.6L6.4,12.4l1.7,-1.7l1.8,1.8l9.2,-9.2l1.7,1.7L9.6,15.6z" />
+</vector>

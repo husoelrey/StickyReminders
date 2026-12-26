@@ -25,8 +25,15 @@ public class ActionProxyActivity extends Activity {
         if (intent == null) {
             return;
         }
-        String originKey = intent.getStringExtra(GuardNotifier.EXTRA_ORIGIN_KEY);
         String mode = intent.getStringExtra(GuardNotifier.EXTRA_MODE);
+        if (GuardNotifier.MODE_OPEN_APP.equals(mode)) {
+            String pkg = intent.getStringExtra(GuardNotifier.EXTRA_GROUP_PACKAGE);
+            if (pkg != null) {
+                launchPackage(pkg);
+            }
+            return;
+        }
+        String originKey = intent.getStringExtra(GuardNotifier.EXTRA_ORIGIN_KEY);
         if (originKey == null) {
             return;
         }
@@ -58,14 +65,18 @@ public class ActionProxyActivity extends Activity {
                 return;
             }
         }
+        launchPackage(rec.sourcePackage);
+    }
+
+    private void launchPackage(String pkg) {
         try {
-            Intent launch = getPackageManager().getLaunchIntentForPackage(rec.sourcePackage);
+            Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
             if (launch != null) {
                 launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(launch);
             }
         } catch (Throwable t) {
-            Log.e(TAG, "Fallback launch failed for " + rec.sourcePackage, t);
+            Log.e(TAG, "Launch failed for " + pkg, t);
         }
     }
 

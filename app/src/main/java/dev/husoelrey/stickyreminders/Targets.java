@@ -14,6 +14,16 @@ final class Targets {
     static final String PKG_TICKTICK = "com.ticktick.task";
     static final String PKG_ALARMCLOCK = "com.alarmclock.xtreme.free";
 
+    static final String CHANNEL_LEGACY = "sticky_reminders_guard";
+    static final String CHANNEL_TICKTICK = "sticky_guard_ticktick";
+    static final String CHANNEL_ALARMCLOCK = "sticky_guard_alarmclock";
+
+    static final String GROUP_TICKTICK = "dev.husoelrey.stickyreminders.GROUP_TICKTICK";
+    static final String GROUP_ALARMCLOCK = "dev.husoelrey.stickyreminders.GROUP_ALARMCLOCK";
+
+    static final int SUMMARY_ID_TICKTICK = 9001;
+    static final int SUMMARY_ID_ALARMCLOCK = 9002;
+
     static final String TICKTICK_DISPATCH_ACTIVITY =
             "com.ticktick.task.reminder.AlertActionDispatchActivity";
     static final String TICKTICK_ACT_DONE = "single_done_action";
@@ -86,6 +96,48 @@ final class Targets {
     static int guardNotifIdOf(String originKey) {
         int h = originKey.hashCode() & 0x3FFFFFFF;
         return 10000 + (h % 200000000);
+    }
+
+    static String channelIdFor(String pkg) {
+        if (PKG_TICKTICK.equals(pkg)) {
+            return CHANNEL_TICKTICK;
+        }
+        return CHANNEL_ALARMCLOCK;
+    }
+
+    static String groupKeyFor(String pkg) {
+        if (PKG_TICKTICK.equals(pkg)) {
+            return GROUP_TICKTICK;
+        }
+        return GROUP_ALARMCLOCK;
+    }
+
+    static int summaryIdFor(String pkg) {
+        if (PKG_TICKTICK.equals(pkg)) {
+            return SUMMARY_ID_TICKTICK;
+        }
+        return SUMMARY_ID_ALARMCLOCK;
+    }
+
+    static boolean isSummaryId(int id) {
+        return id == SUMMARY_ID_TICKTICK || id == SUMMARY_ID_ALARMCLOCK;
+    }
+
+    static String packageForSummaryId(int id) {
+        if (id == SUMMARY_ID_TICKTICK) {
+            return PKG_TICKTICK;
+        }
+        if (id == SUMMARY_ID_ALARMCLOCK) {
+            return PKG_ALARMCLOCK;
+        }
+        return null;
+    }
+
+    static int fallbackSmallIconRes(String pkg) {
+        if (PKG_TICKTICK.equals(pkg)) {
+            return R.drawable.ic_notif_ticktick;
+        }
+        return R.drawable.ic_notif_alarmclock;
     }
 
     static String displayName(String pkg) {

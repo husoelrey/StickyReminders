@@ -22,13 +22,14 @@ import java.util.Map;
 final class GuardNotifier {
 
     private static final String TAG = "StickyReminders";
-    static final String CHANNEL_ID = "sticky_reminders_guard";
 
     static final String EXTRA_ORIGIN_KEY = "origin_key";
+    static final String EXTRA_GROUP_PACKAGE = "group_package";
     static final String EXTRA_ACTION_INDEX = "action_index";
     static final String EXTRA_ACTION_TITLE = "action_title";
     static final String EXTRA_MODE = "mode";
     static final String MODE_OPEN = "open";
+    static final String MODE_OPEN_APP = "open_app";
     static final String MODE_ACTION = "action";
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -44,11 +45,21 @@ final class GuardNotifier {
         if (nm == null) {
             return;
         }
+        createAppChannel(nm, Targets.CHANNEL_TICKTICK, "TickTick",
+                "Persistent reminders from TickTick.");
+        createAppChannel(nm, Targets.CHANNEL_ALARMCLOCK, "Alarm Clock Xtreme",
+                "Persistent reminders from Alarm Clock Xtreme.");
+        try {
+            nm.deleteNotificationChannel(Targets.CHANNEL_LEGACY);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void createAppChannel(
+            NotificationManager nm, String id, String name, String desc) {
         NotificationChannel ch = new NotificationChannel(
-                CHANNEL_ID,
-                context.getString(R.string.channel_name),
-                NotificationManager.IMPORTANCE_DEFAULT);
-        ch.setDescription(context.getString(R.string.channel_desc));
+                id, name, NotificationManager.IMPORTANCE_DEFAULT);
+        ch.setDescription(desc);
         ch.setSound(null, null);
         ch.enableVibration(false);
         ch.enableLights(true);
@@ -68,12 +79,18 @@ final class GuardNotifier {
             return;
         }
 
-        Notification.Builder b = new Notification.Builder(appCtx, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_pin_notif)
+        String channelId = Targets.channelIdFor(rec.sourcePackage);
+        String groupKey = Targets.groupKeyFor(rec.sourcePackage);
+        Icon appIcon = IconCache.getSmallIcon(appCtx, rec.sourcePackage);
+
+        Notification.Builder b = new Notification.Builder(appCtx, channelId)
+                .setSmallIcon(appIcon)
                 .setColor(Targets.accentColor(rec.sourcePackage))
                 .setSubText(Targets.displayName(rec.sourcePackage))
                 .setContentTitle(rec.title.isEmpty() ? Targets.displayName(rec.sourcePackage) : rec.title)
                 .setContentText(rec.text)
+                .setGroup(groupKey)
+                .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
                 .setCategory(Notification.CATEGORY_REMINDER)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setOngoing(true)
@@ -128,9 +145,104 @@ final class GuardNotifier {
         notification.flags |= Notification.FLAG_NO_CLEAR | Notification.FLAG_ONGOING_EVENT;
         try {
             nm.notify(rec.guardNotifId, notification);
-            Log.d(TAG, "Posted guard notif id=" + rec.guardNotifId + " key=" + rec.originKey);
+            updateGroupSummary(appCtx, rec.sourcePackage);
+            Log.d(TAG, "Posted guard notif id=" + rec.guardNotifId
+                    + " group=" + groupKey + " key=" + rec.originKey);
         } catch (Throwable t) {
             Log.e(TAG, "Failed to post guard notif key=" + rec.originKey, t);
+        }
+    }
+
+    static void updateGroupSummary(Context context, String sourcePackage) {
+        if (!Targets.isMonitoredPackage(sourcePackage)) {
+            return;
+        }
+        Context appCtx = context.getApplicationContext();
+        NotificationManager nm = appCtx.getSystemService(NotificationManager.class);
+        if (nm == null) {
+            return;
+        }
+
+        List<StickyRecord> activeInGroup = new ArrayList<>();
+        for (StickyRecord r : ReminderStore.getAll(appCtx)) {
+            if (sourcePackage.equals(r.sourcePackage)
+                    && r.guardActive
+                    && !LiveCache.isResolving(r.originKey)) {
+                activeInGroup.add(r);
+            }
+        }
+
+        int summaryId = Targets.summaryIdFor(sourcePackage);
+        if (activeInGroup.isEmpty()) {
+            nm.cancel(summaryId);
+            return;
+        }
+
+        ensureChannel(appCtx);
+        String channelId = Targets.channelIdFor(sourcePackage);
+        String groupKey = Targets.groupKeyFor(sourcePackage);
+        String appName = Targets.displayName(sourcePackage);
+        Icon appIcon = IconCache.getSmallIcon(appCtx, sourcePackage);
+
+        Notification.InboxStyle inbox = new Notification.InboxStyle()
+                .setBigContentTitle(appName)
+                .setSummaryText(activeInGroup.size() == 1
+                        ? "1 active reminder"
+                        : activeInGroup.size() + " active reminders");
+        for (StickyRecord r : activeInGroup) {
+            String line = !r.title.isEmpty() ? r.title : r.text;
+            if (!line.isEmpty()) {
+                inbox.addLine(line);
+            }
+        }
+
+        Intent openAppIntent = new Intent(appCtx, ActionProxyActivity.class);
+        openAppIntent.setAction("dev.husoelrey.stickyreminders.OPEN_APP." + summaryId);
+        openAppIntent.putExtra(EXTRA_MODE, MODE_OPEN_APP);
+        openAppIntent.putExtra(EXTRA_GROUP_PACKAGE, sourcePackage);
+        openAppIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent openAppPi = PendingIntent.getActivity(
+                appCtx,
+                summaryId,
+                openAppIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Intent delGroupIntent = new Intent(appCtx, RePostReceiver.class);
+        delGroupIntent.setAction("dev.husoelrey.stickyreminders.REPOST_GROUP." + summaryId);
+        delGroupIntent.putExtra(EXTRA_GROUP_PACKAGE, sourcePackage);
+        PendingIntent delGroupPi = PendingIntent.getBroadcast(
+                appCtx,
+                summaryId,
+                delGroupIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Notification summary = new Notification.Builder(appCtx, channelId)
+                .setSmallIcon(appIcon)
+                .setColor(Targets.accentColor(sourcePackage))
+                .setSubText(appName)
+                .setContentTitle(appName)
+                .setContentText(activeInGroup.size() == 1
+                        ? (!activeInGroup.get(0).title.isEmpty()
+                                ? activeInGroup.get(0).title
+                                : activeInGroup.get(0).text)
+                        : activeInGroup.size() + " active reminders")
+                .setStyle(inbox)
+                .setGroup(groupKey)
+                .setGroupSummary(true)
+                .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+                .setCategory(Notification.CATEGORY_REMINDER)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(openAppPi)
+                .setDeleteIntent(delGroupPi)
+                .build();
+        summary.flags |= Notification.FLAG_NO_CLEAR | Notification.FLAG_ONGOING_EVENT;
+        try {
+            nm.notify(summaryId, summary);
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed to post group summary for " + sourcePackage, t);
         }
     }
 
@@ -189,6 +301,7 @@ final class GuardNotifier {
         }
         cancelScheduledRepost(rec.originKey);
         cancelGuardById(context, rec.guardNotifId);
+        updateGroupSummary(context, rec.sourcePackage);
     }
 
     static void cancelGuardById(Context context, int guardNotifId) {
@@ -236,6 +349,25 @@ final class GuardNotifier {
         }
     }
 
+    static void scheduleGroupRepost(Context context, String sourcePackage, long delayMs) {
+        if (!Targets.isMonitoredPackage(sourcePackage)) {
+            return;
+        }
+        Context appCtx = context.getApplicationContext();
+        boolean any = false;
+        for (StickyRecord r : ReminderStore.getAll(appCtx)) {
+            if (sourcePackage.equals(r.sourcePackage)
+                    && r.guardActive
+                    && !LiveCache.isResolving(r.originKey)) {
+                scheduleRepost(appCtx, r.originKey, delayMs);
+                any = true;
+            }
+        }
+        if (!any) {
+            updateGroupSummary(appCtx, sourcePackage);
+        }
+    }
+
     static void restoreAllOnBoot(Context context) {
         restoreAll(context, false);
     }
@@ -244,7 +376,6 @@ final class GuardNotifier {
         Context appCtx = context.getApplicationContext();
         ensureChannel(appCtx);
         List<StickyRecord> all = ReminderStore.getAll(appCtx);
-        long delay = 0L;
         for (StickyRecord r : all) {
             if (Targets.PKG_TICKTICK.equals(r.sourcePackage)
                     && !ReminderStore.isTickTickEnabled(appCtx)) {
@@ -259,8 +390,7 @@ final class GuardNotifier {
             }
             StickyRecord active = ReminderStore.setGuardActive(appCtx, r.originKey, true);
             if (active != null) {
-                scheduleRepost(appCtx, active.originKey, delay);
-                delay += 220L;
+                scheduleRepost(appCtx, active.originKey, 0L);
             }
         }
     }

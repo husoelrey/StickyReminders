@@ -48,8 +48,7 @@ public class StickyListenerService extends NotificationListenerService {
             }
         }
 
-        // Restore any stored unresolved reminders whose original notification is absent.
-        long delay = 0L;
+        // Restore or refresh any stored unresolved reminders whose original notification is absent.
         for (StickyRecord r : ReminderStore.getAll(this)) {
             if (liveOriginKeys.contains(r.originKey)) {
                 continue;
@@ -63,9 +62,8 @@ public class StickyListenerService extends NotificationListenerService {
                 continue;
             }
             StickyRecord activeRec = ReminderStore.setGuardActive(this, r.originKey, true);
-            if (activeRec != null && !liveGuardIds.contains(activeRec.guardNotifId)) {
-                GuardNotifier.scheduleRepost(this, activeRec.originKey, delay);
-                delay += 220L;
+            if (activeRec != null) {
+                GuardNotifier.scheduleRepost(this, activeRec.originKey, 0L);
             }
         }
     }
@@ -92,9 +90,19 @@ public class StickyListenerService extends NotificationListenerService {
         }
         String pkg = sbn.getPackageName();
 
-        // Case 1: User swiped or cleared OUR guard notification.
+        // Case 1: User swiped or cleared OUR guard notification (or group summary).
         if (getPackageName().equals(pkg)) {
-            StickyRecord rec = ReminderStore.findByGuardId(this, sbn.getId());
+            int notifId = sbn.getId();
+            if (Targets.isSummaryId(notifId)) {
+                String groupPkg = Targets.packageForSummaryId(notifId);
+                if (groupPkg != null) {
+                    Log.d(TAG, "Guard group summary removed (reason=" + reason + "), refreshing "
+                            + groupPkg);
+                    GuardNotifier.scheduleGroupRepost(this, groupPkg, 250L);
+                }
+                return;
+            }
+            StickyRecord rec = ReminderStore.findByGuardId(this, notifId);
             if (rec != null && rec.guardActive && !LiveCache.isResolving(rec.originKey)) {
                 Log.d(TAG, "Guard notif removed (reason=" + reason + "), re-posting "
                         + rec.originKey);
@@ -138,6 +146,7 @@ public class StickyListenerService extends NotificationListenerService {
 
     private StickyRecord captureFromSbn(StatusBarNotification sbn) {
         Notification n = sbn.getNotification();
+        IconCache.captureFromNotification(this, sbn.getPackageName(), n);
         Bundle extras = n.extras != null ? n.extras : Bundle.EMPTY;
         String title = charSeqToString(extras.getCharSequence(Notification.EXTRA_TITLE));
         String text = charSeqToString(extras.getCharSequence(Notification.EXTRA_TEXT));
