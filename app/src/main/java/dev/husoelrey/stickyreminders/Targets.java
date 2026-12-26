@@ -15,8 +15,10 @@ final class Targets {
     static final String PKG_ALARMCLOCK = "com.alarmclock.xtreme.free";
 
     static final String CHANNEL_LEGACY = "sticky_reminders_guard";
-    static final String CHANNEL_TICKTICK = "sticky_guard_ticktick";
-    static final String CHANNEL_ALARMCLOCK = "sticky_guard_alarmclock";
+    static final String CHANNEL_LEGACY_TT = "sticky_guard_ticktick";
+    static final String CHANNEL_LEGACY_AC = "sticky_guard_alarmclock";
+    static final String CHANNEL_TICKTICK = "sticky_v2_ticktick";
+    static final String CHANNEL_ALARMCLOCK = "sticky_v2_alarmclock";
 
     static final String GROUP_TICKTICK = "dev.husoelrey.stickyreminders.GROUP_TICKTICK";
     static final String GROUP_ALARMCLOCK = "dev.husoelrey.stickyreminders.GROUP_ALARMCLOCK";

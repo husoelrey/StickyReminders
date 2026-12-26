@@ -49,19 +49,22 @@ final class GuardNotifier {
                 "Persistent reminders from TickTick.");
         createAppChannel(nm, Targets.CHANNEL_ALARMCLOCK, "Alarm Clock Xtreme",
                 "Persistent reminders from Alarm Clock Xtreme.");
-        try {
-            nm.deleteNotificationChannel(Targets.CHANNEL_LEGACY);
-        } catch (Throwable ignored) {
+        for (String oldId : new String[]{
+                Targets.CHANNEL_LEGACY, Targets.CHANNEL_LEGACY_TT, Targets.CHANNEL_LEGACY_AC}) {
+            try {
+                nm.deleteNotificationChannel(oldId);
+            } catch (Throwable ignored) {
+            }
         }
     }
 
     private static void createAppChannel(
             NotificationManager nm, String id, String name, String desc) {
+        // Keep IMPORTANCE_HIGH with default sound on the channel so ColorOS/Realme UI sets
+        // mShowIcon=true in the status bar; individual notifications are muted via setSilent(true).
         NotificationChannel ch = new NotificationChannel(
-                id, name, NotificationManager.IMPORTANCE_DEFAULT);
+                id, name, NotificationManager.IMPORTANCE_HIGH);
         ch.setDescription(desc);
-        ch.setSound(null, null);
-        ch.enableVibration(false);
         ch.enableLights(true);
         ch.setShowBadge(true);
         ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
@@ -229,7 +232,7 @@ final class GuardNotifier {
                 .setStyle(inbox)
                 .setGroup(groupKey)
                 .setGroupSummary(true)
-                .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+                .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
                 .setCategory(Notification.CATEGORY_REMINDER)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setOngoing(true)
