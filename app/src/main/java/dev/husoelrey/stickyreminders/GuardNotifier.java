@@ -86,16 +86,39 @@ final class GuardNotifier {
         String groupKey = Targets.groupKeyFor(rec.sourcePackage);
         Icon appIcon = IconCache.getSmallIcon(appCtx, rec.sourcePackage);
 
+        String displayTitle = rec.title.isEmpty() ? Targets.displayName(rec.sourcePackage) : rec.title;
+        long displayWhen = rec.whenMs > 0L ? rec.whenMs : rec.createdAtMs;
+
+        // Public version lets Android/ColorOS show reminder details on the lock screen even when
+        // global "Hide sensitive notification content" is enabled for banks/messaging apps.
+        Notification.Builder pubBuilder = new Notification.Builder(appCtx, channelId)
+                .setSmallIcon(appIcon)
+                .setColor(Targets.accentColor(rec.sourcePackage))
+                .setSubText(Targets.displayName(rec.sourcePackage))
+                .setContentTitle(displayTitle)
+                .setContentText(rec.text)
+                .setCategory(Notification.CATEGORY_REMINDER)
+                .setVisibility(Notification.VISIBILITY_PUBLIC);
+        if (rec.bigText != null && !rec.bigText.isEmpty()) {
+            pubBuilder.setStyle(new Notification.BigTextStyle().bigText(rec.bigText));
+        } else if (!rec.text.isEmpty()) {
+            pubBuilder.setStyle(new Notification.BigTextStyle().bigText(rec.text));
+        }
+        if (displayWhen > 0L) {
+            pubBuilder.setWhen(displayWhen).setShowWhen(true);
+        }
+
         Notification.Builder b = new Notification.Builder(appCtx, channelId)
                 .setSmallIcon(appIcon)
                 .setColor(Targets.accentColor(rec.sourcePackage))
                 .setSubText(Targets.displayName(rec.sourcePackage))
-                .setContentTitle(rec.title.isEmpty() ? Targets.displayName(rec.sourcePackage) : rec.title)
+                .setContentTitle(displayTitle)
                 .setContentText(rec.text)
                 .setGroup(groupKey)
                 .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
                 .setCategory(Notification.CATEGORY_REMINDER)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setPublicVersion(pubBuilder.build())
                 .setOngoing(true)
                 .setAutoCancel(false)
                 .setOnlyAlertOnce(true);
@@ -106,7 +129,6 @@ final class GuardNotifier {
             b.setStyle(new Notification.BigTextStyle().bigText(rec.text));
         }
 
-        long displayWhen = rec.whenMs > 0L ? rec.whenMs : rec.createdAtMs;
         if (displayWhen > 0L) {
             b.setWhen(displayWhen).setShowWhen(true);
         }
@@ -188,20 +210,11 @@ final class GuardNotifier {
         String appName = Targets.displayName(sourcePackage);
         Icon appIcon = IconCache.getSmallIcon(appCtx, sourcePackage);
 
-        Notification.InboxStyle inbox = new Notification.InboxStyle()
-                .setBigContentTitle(appName)
-                .setSummaryText(activeInGroup.size() == 1
-                        ? "1 active reminder"
-                        : activeInGroup.size() + " active reminders");
         long latestWhen = 0L;
         for (StickyRecord r : activeInGroup) {
             long w = r.whenMs > 0L ? r.whenMs : r.createdAtMs;
             if (w > latestWhen) {
                 latestWhen = w;
-            }
-            String line = !r.title.isEmpty() ? r.title : r.text;
-            if (!line.isEmpty()) {
-                inbox.addLine(line);
             }
         }
 
@@ -225,22 +238,38 @@ final class GuardNotifier {
                 delGroupIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
+        String summaryContentText = activeInGroup.size() == 1
+                ? (!activeInGroup.get(0).title.isEmpty()
+                        ? activeInGroup.get(0).title
+                        : activeInGroup.get(0).text)
+                : activeInGroup.size() + " active reminders";
+
+        Notification.Builder pubSummary = new Notification.Builder(appCtx, channelId)
+                .setSmallIcon(appIcon)
+                .setColor(Targets.accentColor(sourcePackage))
+                .setSubText(appName)
+                .setContentTitle(appName)
+                .setContentText(summaryContentText)
+                .setStyle(buildInboxStyle(appName, activeInGroup))
+                .setCategory(Notification.CATEGORY_REMINDER)
+                .setVisibility(Notification.VISIBILITY_PUBLIC);
+        if (latestWhen > 0L) {
+            pubSummary.setWhen(latestWhen).setShowWhen(true);
+        }
+
         Notification.Builder sb = new Notification.Builder(appCtx, channelId)
                 .setSmallIcon(appIcon)
                 .setColor(Targets.accentColor(sourcePackage))
                 .setSubText(appName)
                 .setContentTitle(appName)
-                .setContentText(activeInGroup.size() == 1
-                        ? (!activeInGroup.get(0).title.isEmpty()
-                                ? activeInGroup.get(0).title
-                                : activeInGroup.get(0).text)
-                        : activeInGroup.size() + " active reminders")
-                .setStyle(inbox)
+                .setContentText(summaryContentText)
+                .setStyle(buildInboxStyle(appName, activeInGroup))
                 .setGroup(groupKey)
                 .setGroupSummary(true)
                 .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
                 .setCategory(Notification.CATEGORY_REMINDER)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setPublicVersion(pubSummary.build())
                 .setOngoing(true)
                 .setAutoCancel(false)
                 .setOnlyAlertOnce(true)
@@ -256,6 +285,22 @@ final class GuardNotifier {
         } catch (Throwable t) {
             Log.e(TAG, "Failed to post group summary for " + sourcePackage, t);
         }
+    }
+
+    private static Notification.InboxStyle buildInboxStyle(
+            String appName, List<StickyRecord> activeInGroup) {
+        Notification.InboxStyle inbox = new Notification.InboxStyle()
+                .setBigContentTitle(appName)
+                .setSummaryText(activeInGroup.size() == 1
+                        ? "1 active reminder"
+                        : activeInGroup.size() + " active reminders");
+        for (StickyRecord r : activeInGroup) {
+            String line = !r.title.isEmpty() ? r.title : r.text;
+            if (!line.isEmpty()) {
+                inbox.addLine(line);
+            }
+        }
+        return inbox;
     }
 
     private static List<String> resolveActionTitles(StickyRecord rec) {
