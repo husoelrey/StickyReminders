@@ -86,6 +86,8 @@ public class MainActivity extends Activity {
                 ReminderStore.setTickTickEnabled(this, enabled));
         addToggle(root, p12, "Alarm Clock Xtreme", ReminderStore.isAlarmClockEnabled(this), enabled ->
                 ReminderStore.setAlarmClockEnabled(this, enabled));
+        addToggle(root, p12, "Auto-takeover (4s delay)", ReminderStore.isAutoTakeoverEnabled(this), enabled ->
+                ReminderStore.setAutoTakeoverEnabled(this, enabled));
 
         // Collapsible tracked list (progressive disclosure)
         trackedHeader = new TextView(this);
