@@ -2,18 +2,40 @@ package dev.husoelrey.stickyreminders;
 
 import android.app.Notification;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.util.Log;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 public class StickyListenerService extends NotificationListenerService {
 
     private static final String TAG = "StickyReminders";
+    private static final long TAKEOVER_DELAY_MS = 4000L;
+    private static final long TAKEOVER_MARKER_TTL_MS = 2000L;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Map<String, Runnable> pendingTakeovers = new HashMap<>();
+    private final Set<String> activeTakeoverKeys = new HashSet<>();
+
+    @Override
+    public void onDestroy() {
+        synchronized (pendingTakeovers) {
+            pendingTakeovers.clear();
+        }
+        synchronized (activeTakeoverKeys) {
+            activeTakeoverKeys.clear();
+        }
+        handler.removeCallbacksAndMessages(null);
+        super.onDestroy();
+    }
 
     @Override
     public void onListenerConnected() {
@@ -21,6 +43,16 @@ public class StickyListenerService extends NotificationListenerService {
         Log.i(TAG, "NotificationListener connected");
         GuardNotifier.ensureChannel(this);
         reconcileActiveNotifications();
+    }
+
+    private boolean isPackageEnabled(String pkg) {
+        if (Targets.PKG_TICKTICK.equals(pkg)) {
+            return ReminderStore.isTickTickEnabled(this);
+        }
+        if (Targets.PKG_ALARMCLOCK.equals(pkg)) {
+            return ReminderStore.isAlarmClockEnabled(this);
+        }
+        return false;
     }
 
     private void reconcileActiveNotifications() {
@@ -40,8 +72,11 @@ public class StickyListenerService extends NotificationListenerService {
                 } else if (Targets.isTargetReminder(this, sbn)) {
                     StickyRecord rec = captureFromSbn(sbn);
                     liveOriginKeys.add(rec.originKey);
-                    // Original notification is live; remove any duplicate guard copy.
-                    if (liveGuardIds.contains(rec.guardNotifId)) {
+                    if (ReminderStore.isAutoTakeoverEnabled(this)
+                            && isPackageEnabled(sbn.getPackageName())) {
+                        scheduleTakeover(rec.originKey, sbn.getKey(), TAKEOVER_DELAY_MS);
+                    } else if (liveGuardIds.contains(rec.guardNotifId)) {
+                        // Original notification is live; remove any duplicate guard copy.
                         GuardNotifier.cancelGuard(this, rec);
                     }
                 }
@@ -53,12 +88,7 @@ public class StickyListenerService extends NotificationListenerService {
             if (liveOriginKeys.contains(r.originKey)) {
                 continue;
             }
-            if (Targets.PKG_TICKTICK.equals(r.sourcePackage)
-                    && !ReminderStore.isTickTickEnabled(this)) {
-                continue;
-            }
-            if (Targets.PKG_ALARMCLOCK.equals(r.sourcePackage)
-                    && !ReminderStore.isAlarmClockEnabled(this)) {
+            if (!isPackageEnabled(r.sourcePackage)) {
                 continue;
             }
             StickyRecord activeRec = ReminderStore.setGuardActive(this, r.originKey, true);
@@ -79,7 +109,71 @@ public class StickyListenerService extends NotificationListenerService {
         StickyRecord rec = captureFromSbn(sbn);
         // Cancel any previous guard mirror for the same reminder so there is no duplicate.
         GuardNotifier.cancelGuard(this, rec);
+        if (ReminderStore.isAutoTakeoverEnabled(this)
+                && isPackageEnabled(sbn.getPackageName())) {
+            scheduleTakeover(rec.originKey, sbn.getKey(), TAKEOVER_DELAY_MS);
+        } else {
+            cancelPendingTakeover(rec.originKey);
+        }
         Log.d(TAG, "Captured reminder key=" + rec.originKey + " title=" + rec.title);
+    }
+
+    private void scheduleTakeover(String originKey, String sbnKey, long delayMs) {
+        Runnable task = () -> {
+            synchronized (pendingTakeovers) {
+                pendingTakeovers.remove(originKey);
+            }
+            performTakeover(originKey, sbnKey);
+        };
+        synchronized (pendingTakeovers) {
+            Runnable existing = pendingTakeovers.put(originKey, task);
+            if (existing != null) {
+                handler.removeCallbacks(existing);
+            }
+        }
+        handler.postDelayed(task, delayMs);
+    }
+
+    private void cancelPendingTakeover(String originKey) {
+        Runnable existing;
+        synchronized (pendingTakeovers) {
+            existing = pendingTakeovers.remove(originKey);
+        }
+        if (existing != null) {
+            handler.removeCallbacks(existing);
+        }
+    }
+
+    private void performTakeover(String originKey, String sbnKey) {
+        if (!ReminderStore.isAutoTakeoverEnabled(this) || LiveCache.isResolving(originKey)) {
+            return;
+        }
+        StickyRecord current = ReminderStore.get(this, originKey);
+        if (current == null || !isPackageEnabled(current.sourcePackage)) {
+            return;
+        }
+        StickyRecord active = ReminderStore.setGuardActive(this, originKey, true);
+        if (active == null) {
+            return;
+        }
+        GuardNotifier.postGuard(this, active);
+        synchronized (activeTakeoverKeys) {
+            activeTakeoverKeys.add(originKey);
+        }
+        handler.postDelayed(() -> {
+            synchronized (activeTakeoverKeys) {
+                activeTakeoverKeys.remove(originKey);
+            }
+        }, TAKEOVER_MARKER_TTL_MS);
+        try {
+            cancelNotification(sbnKey);
+            Log.d(TAG, "Auto-takeover completed for " + originKey);
+        } catch (Throwable t) {
+            synchronized (activeTakeoverKeys) {
+                activeTakeoverKeys.remove(originKey);
+            }
+            Log.w(TAG, "Failed to cancel source notification during takeover: " + originKey, t);
+        }
     }
 
     @Override
@@ -116,8 +210,18 @@ public class StickyListenerService extends NotificationListenerService {
             return;
         }
         String originKey = Targets.originKeyOf(sbn);
+        cancelPendingTakeover(originKey);
         StickyRecord rec = ReminderStore.get(this, originKey);
         if (rec == null) {
+            return;
+        }
+
+        boolean wasOwnTakeover;
+        synchronized (activeTakeoverKeys) {
+            wasOwnTakeover = activeTakeoverKeys.remove(originKey);
+        }
+        if (wasOwnTakeover || (reason == REASON_LISTENER_CANCEL && rec.guardActive)) {
+            Log.d(TAG, "Ignoring own takeover cancel (reason=" + reason + "): " + originKey);
             return;
         }
 
@@ -132,10 +236,7 @@ public class StickyListenerService extends NotificationListenerService {
 
         // Any other removal (swipe REASON_CANCEL, Clear All REASON_CANCEL_ALL,
         // app stop/package change, timeout, etc.) -> take over with persistent guard!
-        if (Targets.PKG_TICKTICK.equals(pkg) && !ReminderStore.isTickTickEnabled(this)) {
-            return;
-        }
-        if (Targets.PKG_ALARMCLOCK.equals(pkg) && !ReminderStore.isAlarmClockEnabled(this)) {
+        if (!isPackageEnabled(pkg)) {
             return;
         }
         Log.d(TAG, "Target reminder removed (reason=" + reason + "), activating guard: "

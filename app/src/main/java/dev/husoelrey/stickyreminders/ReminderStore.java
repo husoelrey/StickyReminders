@@ -24,6 +24,7 @@ final class ReminderStore {
     private static final String PREFS_NAME = "sticky_prefs";
     private static final String KEY_TICKTICK = "enabled_ticktick";
     private static final String KEY_ALARMCLOCK = "enabled_alarmclock";
+    private static final String KEY_AUTO_TAKEOVER = "auto_takeover";
 
     private static final Object LOCK = new Object();
     private static Map<String, StickyRecord> cache;
@@ -53,6 +54,14 @@ final class ReminderStore {
 
     static void setAlarmClockEnabled(Context context, boolean enabled) {
         prefs(context).edit().putBoolean(KEY_ALARMCLOCK, enabled).apply();
+    }
+
+    static boolean isAutoTakeoverEnabled(Context context) {
+        return prefs(context).getBoolean(KEY_AUTO_TAKEOVER, true);
+    }
+
+    static void setAutoTakeoverEnabled(Context context, boolean enabled) {
+        prefs(context).edit().putBoolean(KEY_AUTO_TAKEOVER, enabled).apply();
     }
 
     private static File storeFile(Context context) {
